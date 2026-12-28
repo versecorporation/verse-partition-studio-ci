@@ -8,6 +8,11 @@ name: build
 
 on:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to build
+        required: false
+        default: main
 
 jobs:
   windows:
@@ -17,6 +22,7 @@ jobs:
         with:
           repository: versecorporation/verse-partition-studio
           token: ${{ secrets.SOURCE_TOKEN }}
+          ref: ${{ inputs.ref || 'main' }}
           path: src-repo
 
       - uses: dtolnay/rust-toolchain@stable
