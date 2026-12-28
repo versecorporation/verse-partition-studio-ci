@@ -67,17 +67,27 @@ jobs:
         working-directory: src-repo
         run: |
           New-Item -ItemType Directory -Force C:\shots | Out-Null
-          $p = Start-Process -FilePath ".\target\release\VersePartitionStudio.exe" -ArgumentList "--screenshot","C:\shots" -PassThru -Wait -RedirectStandardOutput shots.txt -RedirectStandardError shots.err.txt
-          Write-Host "glow run exit code: $($p.ExitCode)"
-          Get-Content shots.txt -ErrorAction SilentlyContinue
-          Get-Content shots.err.txt -ErrorAction SilentlyContinue
+          # This runner has no GPU and no OpenGL driver, so the app is given Mesa's
+          # software OpenGL (llvmpipe) next to the exe. On a real PC it uses the GPU driver.
+          Invoke-WebRequest -Uri "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z" -OutFile C:\mesa.7z
+          $sevenZip = "7z"
+          if (-not (Get-Command 7z -ErrorAction SilentlyContinue)) { $sevenZip = "$env:ProgramFiles\7-Zip\7z.exe" }
+          & $sevenZip x C:\mesa.7z -oC:\mesa -y | Out-Null
+          New-Item -ItemType Directory -Force C:\gl | Out-Null
+          Copy-Item C:\mesa\x64\*.dll C:\gl\ -ErrorAction SilentlyContinue
+          Copy-Item .\target\release\VersePartitionStudio.exe C:\gl\
+          $env:GALLIUM_DRIVER = "llvmpipe"
+          $p = Start-Process -FilePath "C:\gl\VersePartitionStudio.exe" -ArgumentList "--screenshot","C:\shots" -PassThru -Wait -RedirectStandardOutput C:\shots\shots.txt -RedirectStandardError C:\shots\shots.err.txt
+          Write-Host "software-gl run exit code: $($p.ExitCode)"
+          Get-Content C:\shots\shots.txt -ErrorAction SilentlyContinue
+          Get-Content C:\shots\shots.err.txt -ErrorAction SilentlyContinue
           if (-not (Get-ChildItem C:\shots\*.png -ErrorAction SilentlyContinue)) {
-            Write-Host "::warning::glow render produced no frames, trying the software-renderer harness"
+            Write-Host "::warning::still no frames, trying the wgpu harness"
             cargo build --release --features wgpu-backend --bin shots
-            $p2 = Start-Process -FilePath ".\target\release\shots.exe" -ArgumentList "--screenshot","C:\shots" -PassThru -Wait -RedirectStandardOutput shots-wgpu.txt -RedirectStandardError shots-wgpu.err.txt
+            $p2 = Start-Process -FilePath ".\target\release\shots.exe" -ArgumentList "--screenshot","C:\shots" -PassThru -Wait -RedirectStandardOutput C:\shots\shots-wgpu.txt -RedirectStandardError C:\shots\shots-wgpu.err.txt
             Write-Host "wgpu run exit code: $($p2.ExitCode)"
-            Get-Content shots-wgpu.txt -ErrorAction SilentlyContinue
-            Get-Content shots-wgpu.err.txt -ErrorAction SilentlyContinue
+            Get-Content C:\shots\shots-wgpu.txt -ErrorAction SilentlyContinue
+            Get-Content C:\shots\shots-wgpu.err.txt -ErrorAction SilentlyContinue
           }
           Get-ChildItem C:\shots | Format-Table Name,Length
 
@@ -86,8 +96,9 @@ jobs:
         continue-on-error: true
         working-directory: src-repo
         run: |
-          $proc = Start-Process -FilePath ".\target\release\VersePartitionStudio.exe" -PassThru
-          Start-Sleep -Seconds 10
+          $env:GALLIUM_DRIVER = "llvmpipe"
+          $proc = Start-Process -FilePath "C:\gl\VersePartitionStudio.exe" -PassThru
+          Start-Sleep -Seconds 12
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
           $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
