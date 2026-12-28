@@ -1,0 +1,114 @@
+name: build
+
+# Public build harness. The product source lives in the private repository
+# versecorporation/verse-partition-studio and is checked out here with a token,
+# so the source never becomes public. Build output and test evidence go back to
+# a release in the private repository.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: versecorporation/verse-partition-studio
+          token: ${{ secrets.SOURCE_TOKEN }}
+          path: src-repo
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-repo
+
+      - name: Build VersePartitionStudio.exe
+        working-directory: src-repo
+        run: cargo build --release --bin VersePartitionStudio
+
+      - name: Attach a scratch virtual disk for the write tests
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          @"
+          create vdisk file=C:\vps-scratch.vhdx maximum=2048 type=expandable
+          select vdisk file=C:\vps-scratch.vhdx
+          attach vdisk
+          "@ | diskpart
+          Get-Disk | Format-Table -AutoSize
+
+      - name: Disk map straight from the storage stack
+        shell: pwsh
+        working-directory: src-repo
+        continue-on-error: true
+        run: |
+          .\target\release\VersePartitionStudio.exe --dump *> dump.txt
+          Get-Content dump.txt
+
+      - name: Self test
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          .\target\release\VersePartitionStudio.exe --selftest *> selftest.txt
+          Get-Content selftest.txt
+
+      - name: Screenshots from a real run
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          New-Item -ItemType Directory -Force C:\shots | Out-Null
+          $p = Start-Process -FilePath ".\target\release\VersePartitionStudio.exe" -ArgumentList "--screenshot","C:\shots" -PassThru -Wait
+          if (-not (Get-ChildItem C:\shots\*.png -ErrorAction SilentlyContinue)) {
+            Write-Host "::warning::glow render produced no frames, trying the software-renderer harness"
+            cargo build --release --features wgpu-backend --bin shots
+            Start-Process -FilePath ".\target\release\shots.exe" -ArgumentList "--screenshot","C:\shots" -PassThru -Wait
+          }
+          Get-ChildItem C:\shots | Format-Table Name,Length
+
+      - name: Desktop screenshot of the running window
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          $proc = Start-Process -FilePath ".\target\release\VersePartitionStudio.exe" -PassThru
+          Start-Sleep -Seconds 8
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height
+          $g = [Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
+          $bmp.Save("C:\shots\desktop.png")
+          if (-not $proc.HasExited) { $proc.Kill() }
+
+      - name: Collect evidence
+        if: always()
+        shell: pwsh
+        working-directory: src-repo
+        run: |
+          New-Item -ItemType Directory -Force .\evidence | Out-Null
+          Copy-Item C:\shots\* .\evidence\ -ErrorAction SilentlyContinue
+          Copy-Item dump.txt,selftest.txt .\evidence\ -ErrorAction SilentlyContinue
+          Get-ChildItem .\evidence | Format-Table Name,Length
+
+      - name: Publish exe and evidence to the private repository
+        if: always()
+        shell: pwsh
+        working-directory: src-repo
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: |
+          $tag = "ci-${{ github.run_number }}"
+          $files = @()
+          if (Test-Path target/release/VersePartitionStudio.exe) { $files += "target/release/VersePartitionStudio.exe" }
+          if (Test-Path evidence) { $files += (Get-ChildItem evidence -File | ForEach-Object { $_.FullName }) }
+          if ($files.Count -gt 0) {
+            gh release create $tag --repo versecorporation/verse-partition-studio --title "CI build $tag" --notes "Automated Windows build and test run for ${{ github.sha }}" @files
+          } else {
+            Write-Host "nothing to publish"
+          }
