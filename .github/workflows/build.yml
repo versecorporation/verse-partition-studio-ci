@@ -1,6 +1,7 @@
 name: build
 
-# Public build harness. The product source lives in the private repository
+# Public build harness for Verse Partition Studio.
+# The product source lives in the private repository
 # versecorporation/verse-partition-studio and is checked out here with a token,
 # so the source never becomes public. Build output and test evidence go back to
 # a release in the private repository.
@@ -42,19 +43,23 @@ jobs:
 
       - name: Disk map straight from the storage stack
         shell: pwsh
-        working-directory: src-repo
         continue-on-error: true
+        working-directory: src-repo
         run: |
-          .\target\release\VersePartitionStudio.exe --dump *> dump.txt
-          Get-Content dump.txt
+          $p = Start-Process -FilePath ".\target\release\VersePartitionStudio.exe" -ArgumentList "--dump" -PassThru -Wait -RedirectStandardOutput dump.txt -RedirectStandardError dump.err.txt
+          Write-Host "exit code: $($p.ExitCode)"
+          Get-Content dump.txt -ErrorAction SilentlyContinue
+          Get-Content dump.err.txt -ErrorAction SilentlyContinue
 
       - name: Self test
         shell: pwsh
         continue-on-error: true
         working-directory: src-repo
         run: |
-          .\target\release\VersePartitionStudio.exe --selftest *> selftest.txt
-          Get-Content selftest.txt
+          $p = Start-Process -FilePath ".\target\release\VersePartitionStudio.exe" -ArgumentList "--selftest" -PassThru -Wait -RedirectStandardOutput selftest.txt -RedirectStandardError selftest.err.txt
+          Write-Host "exit code: $($p.ExitCode)"
+          Get-Content selftest.txt -ErrorAction SilentlyContinue
+          Get-Content selftest.err.txt -ErrorAction SilentlyContinue
 
       - name: Screenshots from a real run
         shell: pwsh
@@ -62,11 +67,17 @@ jobs:
         working-directory: src-repo
         run: |
           New-Item -ItemType Directory -Force C:\shots | Out-Null
-          $p = Start-Process -FilePath ".\target\release\VersePartitionStudio.exe" -ArgumentList "--screenshot","C:\shots" -PassThru -Wait
+          $p = Start-Process -FilePath ".\target\release\VersePartitionStudio.exe" -ArgumentList "--screenshot","C:\shots" -PassThru -Wait -RedirectStandardOutput shots.txt -RedirectStandardError shots.err.txt
+          Write-Host "glow run exit code: $($p.ExitCode)"
+          Get-Content shots.txt -ErrorAction SilentlyContinue
+          Get-Content shots.err.txt -ErrorAction SilentlyContinue
           if (-not (Get-ChildItem C:\shots\*.png -ErrorAction SilentlyContinue)) {
             Write-Host "::warning::glow render produced no frames, trying the software-renderer harness"
             cargo build --release --features wgpu-backend --bin shots
-            Start-Process -FilePath ".\target\release\shots.exe" -ArgumentList "--screenshot","C:\shots" -PassThru -Wait
+            $p2 = Start-Process -FilePath ".\target\release\shots.exe" -ArgumentList "--screenshot","C:\shots" -PassThru -Wait -RedirectStandardOutput shots-wgpu.txt -RedirectStandardError shots-wgpu.err.txt
+            Write-Host "wgpu run exit code: $($p2.ExitCode)"
+            Get-Content shots-wgpu.txt -ErrorAction SilentlyContinue
+            Get-Content shots-wgpu.err.txt -ErrorAction SilentlyContinue
           }
           Get-ChildItem C:\shots | Format-Table Name,Length
 
@@ -76,7 +87,7 @@ jobs:
         working-directory: src-repo
         run: |
           $proc = Start-Process -FilePath ".\target\release\VersePartitionStudio.exe" -PassThru
-          Start-Sleep -Seconds 8
+          Start-Sleep -Seconds 10
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
           $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -84,6 +95,7 @@ jobs:
           $g = [Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
           $bmp.Save("C:\shots\desktop.png")
+          Write-Host "window still running: $(-not $proc.HasExited)"
           if (-not $proc.HasExited) { $proc.Kill() }
 
       - name: Collect evidence
@@ -93,8 +105,16 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force .\evidence | Out-Null
           Copy-Item C:\shots\* .\evidence\ -ErrorAction SilentlyContinue
-          Copy-Item dump.txt,selftest.txt .\evidence\ -ErrorAction SilentlyContinue
+          Copy-Item dump.txt,dump.err.txt,selftest.txt,selftest.err.txt,shots.txt,shots.err.txt,shots-wgpu.txt,shots-wgpu.err.txt .\evidence\ -ErrorAction SilentlyContinue
           Get-ChildItem .\evidence | Format-Table Name,Length
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence
+          path: src-repo/evidence
+          retention-days: 1
+          if-no-files-found: warn
 
       - name: Publish exe and evidence to the private repository
         if: always()
@@ -104,11 +124,11 @@ jobs:
           GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
         run: |
           $tag = "ci-${{ github.run_number }}"
+          gh release create $tag --repo versecorporation/verse-partition-studio --title "CI build $tag" --notes "Automated Windows build and test run for ${{ github.sha }}"
           $files = @()
           if (Test-Path target/release/VersePartitionStudio.exe) { $files += "target/release/VersePartitionStudio.exe" }
-          if (Test-Path evidence) { $files += (Get-ChildItem evidence -File | ForEach-Object { $_.FullName }) }
-          if ($files.Count -gt 0) {
-            gh release create $tag --repo versecorporation/verse-partition-studio --title "CI build $tag" --notes "Automated Windows build and test run for ${{ github.sha }}" @files
-          } else {
-            Write-Host "nothing to publish"
+          if (Test-Path evidence) { $files += (Get-ChildItem evidence -File | Where-Object { $_.Length -gt 0 } | ForEach-Object { $_.FullName }) }
+          foreach ($f in $files) {
+            gh release upload $tag $f --repo versecorporation/verse-partition-studio --clobber
           }
+          gh release view $tag --repo versecorporation/verse-partition-studio --json assets --jq '.assets[] | "\(.name) \(.size)"'
