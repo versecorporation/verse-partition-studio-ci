@@ -76,9 +76,12 @@ jobs:
           if (-not (Test-Path out\VersePartitionStudio.exe)) { Write-Host "no exe"; exit 0 }
           $p = Start-Process -FilePath "out\VersePartitionStudio.exe" -PassThru -RedirectStandardOutput app.out.txt -RedirectStandardError app.err.txt
           Start-Sleep -Seconds 14
-          Write-Host "exit code: $($p.ExitCode)"
+          Write-Host "exit code: $($p.ExitCode) has-exited: $($p.HasExited)"
           Get-Content app.out.txt -ErrorAction SilentlyContinue
           Get-Content app.err.txt -ErrorAction SilentlyContinue
+          # The app writes its own log; that is where a startup failure lands.
+          $log = Join-Path $env:APPDATA "Verse Partition Studio\log.txt"
+          if (Test-Path $log) { Copy-Item $log .\app-log.txt -Force; Get-Content .\app-log.txt } else { Write-Host "no app log written" }
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
           $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -102,7 +105,7 @@ jobs:
           $tag = "winui-${{ github.run_number }}"
           gh release create $tag --repo versecorporation/verse-partition-studio-ci --title "Verse Partition Studio (WinUI) build $tag" --notes "Self contained x64 build. Unzip the whole folder and run VersePartitionStudio.exe." 2>$null
           $files = @()
-          foreach ($f in @("build.log","winui-window.png","VersePartitionStudio-winui.zip","exercise.txt","exercise.err.txt","app.out.txt","app.err.txt")) {
+          foreach ($f in @("build.log","winui-window.png","VersePartitionStudio-winui.zip","exercise.txt","exercise.err.txt","app.out.txt","app.err.txt","app-log.txt")) {
             if (Test-Path $f) { $files += $f }
           }
           foreach ($f in $files) { gh release upload $tag $f --repo versecorporation/verse-partition-studio-ci --clobber }
