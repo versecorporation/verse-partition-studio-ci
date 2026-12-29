@@ -65,57 +65,50 @@ jobs:
           Get-Content exercise.txt -ErrorAction SilentlyContinue
           Get-Content exercise.err.txt -ErrorAction SilentlyContinue
 
-      - name: Run it and take a picture
+      - name: Run it and take pictures
+        if: always()
         shell: pwsh
-        continue-on-error: true
         working-directory: src-repo
         run: |
           if (-not (Test-Path out\VersePartitionStudio.exe)) { Write-Host "no exe"; exit 0 }
-          Write-Host "--- runtime files present next to the exe:"
-          foreach ($d in @("Microsoft.WindowsAppRuntime.dll","Microsoft.WindowsAppRuntime.Bootstrap.dll","Microsoft.ui.xaml.dll","vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","resources.pri","Microsoft.UI.pri")) {
-            "{0,-45} {1}" -f $d, (Test-Path (Join-Path out $d))
-          }
-          Write-Host "--- starting the exe:"
-          $exe = Join-Path $PWD "out\VersePartitionStudio.exe"
-          $proc = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput app.out.txt -RedirectStandardError app.err.txt
-          Start-Sleep -Seconds 14
-          Write-Host "has exited: $($proc.HasExited) exit code: $(if ($proc.HasExited) { $proc.ExitCode } else { 'still running' })"
-          Get-Content app.out.txt -ErrorAction SilentlyContinue
-          Get-Content app.err.txt -ErrorAction SilentlyContinue
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -AssemblyName System.Drawing
-          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
-          $g = [Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("$PWD\wpf-window.png")
-          # The logical sizes a 125% and a 150% screen give a maximised window on
-          # a 1366x768 panel, so the frames prove the layout at those scalings.
           $code = 'using System;using System.Runtime.InteropServices;public class Win{[DllImport("user32.dll")]public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int hh,bool repaint);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int cmd);[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool GetWindowRect(IntPtr h,out RECT r);public struct RECT{public int L,T,R,B;}}'
           Add-Type -TypeDefinition $code
-          $proc.Refresh()
-          $h = $proc.MainWindowHandle
-          Write-Host "window handle: $h"
-          if ($h -ne [IntPtr]::Zero) {
-            foreach ($size in @(@(1093,614,"dpi-125"), @(911,512,"dpi-150"))) {
-              [Win]::ShowWindow($h, 9) | Out-Null
-              [Win]::MoveWindow($h, 0, 0, $size[0], $size[1], $true) | Out-Null
-              [Win]::SetForegroundWindow($h) | Out-Null
-              Start-Sleep -Seconds 3
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          function Shoot($name, $argLine, $w, $h) {
+            $exe = (Resolve-Path out\VersePartitionStudio.exe).Path
+            $p = if ($argLine) { Start-Process -FilePath $exe -ArgumentList $argLine -PassThru } else { Start-Process -FilePath $exe -PassThru }
+            Start-Sleep -Seconds 9
+            $p.Refresh()
+            $hd = $p.MainWindowHandle
+            Write-Host "shot $name handle=$hd"
+            if ($hd -ne [IntPtr]::Zero) {
+              [Win]::ShowWindow($hd, 9) | Out-Null
+              [Win]::MoveWindow($hd, 0, 0, $w, $h, $true) | Out-Null
+              [Win]::SetForegroundWindow($hd) | Out-Null
+              Start-Sleep -Seconds 2
               $r = New-Object Win+RECT
-              [Win]::GetWindowRect($h, [ref]$r) | Out-Null
-              $w = $r.R - $r.L; $hh = $r.B - $r.T
-              $bmp2 = New-Object Drawing.Bitmap $w, $hh
-              $g2 = [Drawing.Graphics]::FromImage($bmp2)
-              $g2.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object Drawing.Size $w, $hh))
-              $bmp2.Save("$PWD\wpf-$($size[2]).png")
-              Write-Host "wrote wpf-$($size[2]).png at $($size[0])x$($size[1])"
+              [Win]::GetWindowRect($hd, [ref]$r) | Out-Null
+              $cw = $r.R - $r.L; $ch = $r.B - $r.T
+              $bmp = New-Object Drawing.Bitmap $cw, $ch
+              $g = [Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object Drawing.Size $cw, $ch))
+              $bmp.Save("$PWD\$name.png")
+              Write-Host "wrote $name.png at $cw x $ch"
+            } else {
+              Write-Host "no window handle for $name"
             }
+            if (-not $p.HasExited) { $p.Kill() }
+            Start-Sleep -Seconds 2
           }
-          if (-not $proc.HasExited) { $proc.Kill() }
-          Write-Host "--- application event log, last 5 minutes:"
-          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue |
-            Select-Object -First 12 TimeCreated, ProviderName, Id, LevelDisplayName, Message |
+          Shoot "wpf-window" "" 1200 780
+          Shoot "wpf-settings-burgundy" "--page settings --accent burgundy" 1200 780
+          Shoot "wpf-light" "--theme light" 1200 780
+          Shoot "wpf-dpi-125" "" 1093 614
+          Shoot "wpf-dpi-150" "" 911 512
+          Write-Host "--- application event log, last 10 minutes:"
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue |
+            Select-Object -First 8 TimeCreated, ProviderName, Id, LevelDisplayName, Message |
             Format-List | Out-String -Width 200
           $log = Join-Path $env:APPDATA "Verse Partition Studio\log.txt"
           if (Test-Path $log) { Copy-Item $log .\app-log.txt -Force; Write-Host "--- app log:"; Get-Content .\app-log.txt } else { Write-Host "no app log written" }
@@ -133,7 +126,7 @@ jobs:
           $tag = "wpf-${{ github.run_number }}"
           gh release create $tag --repo versecorporation/verse-partition-studio-ci --title "Verse Partition Studio (WPF) build $tag" --notes "Self contained x64 build. Unzip the whole folder and run VersePartitionStudio.exe." 2>$null
           $files = @()
-          foreach ($f in @("build.log","wpf-window.png","VersePartitionStudio-wpf.zip","exercise.txt","exercise.err.txt","app.out.txt","app-log.txt","wpf-dpi-125.png","wpf-dpi-150.png")) {
+          foreach ($f in @("build.log","wpf-window.png","wpf-settings-burgundy.png","wpf-light.png","VersePartitionStudio-wpf.zip","exercise.txt","exercise.err.txt","app.out.txt","app-log.txt","wpf-dpi-125.png","wpf-dpi-150.png")) {
             if (Test-Path $f) { $files += $f }
           }
           foreach ($f in $files) { gh release upload $tag $f --repo versecorporation/verse-partition-studio-ci --clobber }
