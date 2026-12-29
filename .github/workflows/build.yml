@@ -115,6 +115,25 @@ jobs:
           Write-Host "window still running: $(-not $proc.HasExited)"
           if (-not $proc.HasExited) { $proc.Kill() }
 
+      - name: The exe in Explorer, with its icon
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          # A folder with only the exe in it, so the frame shows the file icon itself.
+          New-Item -ItemType Directory -Force C:\showcase | Out-Null
+          Copy-Item "src-repo\target\release\VersePartitionStudio.exe" C:\showcase\ -Force
+          Start-Sleep -Seconds 2
+          Start-Process explorer.exe -ArgumentList '/select,"C:\showcase\VersePartitionStudio.exe"'
+          Start-Sleep -Seconds 6
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height
+          $g = [Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
+          $bmp.Save("C:\shots\explorer.png")
+          Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "*showcase*" } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+
       - name: Collect evidence
         if: always()
         shell: pwsh
