@@ -151,7 +151,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Publish exe and screenshots as a release
-        if: always() && inputs.publish
+        if: always()
         shell: pwsh
         working-directory: src-repo
         env:
