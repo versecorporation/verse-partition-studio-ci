@@ -60,10 +60,11 @@ jobs:
             $err = "C:\shots\$theme.err.txt"
             $p = Start-Process -FilePath "C:\out\VerseDriveHealth.exe" -ArgumentList "--screenshot","C:\shots","--demo","--theme",$theme -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
             if (-not $p.WaitForExit(90000)) { Write-Host "::warning::$theme did not exit"; $p.Kill() }
-            Write-Host "== $theme exit $($p.ExitCode)"
+            Write-Host "== $theme exit code $($p.ExitCode)"
             if (Test-Path $out) { Get-Content $out | ForEach-Object { Write-Host $_ } }
             if (Test-Path $err) { Get-Content $err | ForEach-Object { Write-Host "stderr: $_" } }
           }
+          if (Test-Path C:\shots\startup-log.txt) { Write-Host "--- startup log"; Get-Content C:\shots\startup-log.txt | ForEach-Object { Write-Host $_ } }
           foreach ($b in Get-ChildItem C:\shots\*.bmp -ErrorAction SilentlyContinue) {
             $img = [Drawing.Image]::FromFile($b.FullName)
             $png = [IO.Path]::ChangeExtension($b.FullName, ".png")
