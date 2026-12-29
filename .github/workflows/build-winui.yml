@@ -36,7 +36,12 @@ jobs:
         shell: pwsh
         working-directory: src-repo
         run: |
-          dotnet publish winui\VersePartitionStudio.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -o out 2>&1 | Tee-Object -FilePath build.log
+          # WinUI 3 needs the AppxPackage MSBuild tasks, which ship with Visual
+          # Studio rather than the .NET SDK, so the build runs on VS MSBuild.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          Write-Host "msbuild: $msbuild"
+          & $msbuild winui\VersePartitionStudio.csproj /restore /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:WindowsAppSDKSelfContained=true /p:WindowsPackageType=None /p:PublishDir="$PWD\out\\" /v:m 2>&1 | Tee-Object -FilePath build.log
           Write-Host "exit: $LASTEXITCODE"
           if (Test-Path out) { Get-ChildItem out | Select-Object Name,Length | Format-Table -AutoSize }
 
