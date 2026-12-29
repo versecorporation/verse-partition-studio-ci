@@ -1,0 +1,168 @@
+name: drive-health
+
+# Public build harness for Verse Drive Health.
+# The product source lives in the private repository
+# versecorporation/verse-drive-health and is checked out here with a token, so
+# the source never becomes public. The exe and the test evidence are published
+# to a release in this repository so they can be downloaded, then the release is
+# deleted with the drive-health-cleanup workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch of verse-drive-health to build
+        required: false
+        default: main
+      publish:
+        description: Publish the exe and screenshots as a release in this repository
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: versecorporation/verse-drive-health
+          token: ${{ secrets.SOURCE_TOKEN }}
+          ref: ${{ inputs.ref || 'main' }}
+          path: src-repo
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-repo
+
+      - name: Build VerseDriveHealth.exe
+        working-directory: src-repo
+        run: cargo build --release --bin VerseDriveHealth
+
+      - name: Attach a scratch virtual disk
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          @"
+          create vdisk file=C:\vdh-scratch.vhdx maximum=2048 type=expandable
+          select vdisk file=C:\vdh-scratch.vhdx
+          attach vdisk
+          "@ | diskpart
+          Get-Disk | Format-Table -AutoSize
+
+      - name: Drive report straight from the storage stack
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          $p = Start-Process -FilePath ".\target\release\VerseDriveHealth.exe" -ArgumentList "--dump" -PassThru -Wait -RedirectStandardOutput dump.txt -RedirectStandardError dump.err.txt
+          Write-Host "exit code: $($p.ExitCode)"
+          Get-Content dump.txt -ErrorAction SilentlyContinue
+          Get-Content dump.err.txt -ErrorAction SilentlyContinue
+
+      - name: Self test (SMART parsers and verdict rules)
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          $p = Start-Process -FilePath ".\target\release\VerseDriveHealth.exe" -ArgumentList "--selftest" -PassThru -Wait -RedirectStandardOutput selftest.txt -RedirectStandardError selftest.err.txt
+          Write-Host "exit code: $($p.ExitCode)"
+          Get-Content selftest.txt -ErrorAction SilentlyContinue
+          Get-Content selftest.err.txt -ErrorAction SilentlyContinue
+
+      - name: Give the runner a software OpenGL driver
+        shell: pwsh
+        working-directory: src-repo
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z" -OutFile C:\mesa.7z
+          $sevenZip = "7z"
+          if (-not (Get-Command 7z -ErrorAction SilentlyContinue)) { $sevenZip = "$env:ProgramFiles\7-Zip\7z.exe" }
+          & $sevenZip x C:\mesa.7z -oC:\mesa -y | Out-Null
+          New-Item -ItemType Directory -Force C:\gl | Out-Null
+          Copy-Item C:\mesa\x64\*.dll C:\gl\ -ErrorAction SilentlyContinue
+          Copy-Item .\target\release\VerseDriveHealth.exe C:\gl\
+
+      - name: Screenshots of the real drives on this machine
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          New-Item -ItemType Directory -Force C:\shots-real | Out-Null
+          $env:GALLIUM_DRIVER = "llvmpipe"
+          $p = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--screenshot","C:\shots-real" -PassThru -Wait -RedirectStandardOutput C:\shots-real\shots.txt -RedirectStandardError C:\shots-real\shots.err.txt
+          Write-Host "exit code: $($p.ExitCode)"
+          Get-Content C:\shots-real\shots.txt -ErrorAction SilentlyContinue
+          Get-Content C:\shots-real\shots.err.txt -ErrorAction SilentlyContinue
+          Get-ChildItem C:\shots-real | Format-Table Name,Length
+
+      - name: Screenshots of the healthy and warning states (sample data)
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          New-Item -ItemType Directory -Force C:\shots-demo | Out-Null
+          $env:GALLIUM_DRIVER = "llvmpipe"
+          $p = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--screenshot","C:\shots-demo","--demo" -PassThru -Wait -RedirectStandardOutput C:\shots-demo\shots.txt -RedirectStandardError C:\shots-demo\shots.err.txt
+          Write-Host "exit code: $($p.ExitCode)"
+          Get-Content C:\shots-demo\shots.txt -ErrorAction SilentlyContinue
+          Get-Content C:\shots-demo\shots.err.txt -ErrorAction SilentlyContinue
+          Get-ChildItem C:\shots-demo | Format-Table Name,Length
+
+      - name: Desktop screenshot of the running window
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          $env:GALLIUM_DRIVER = "llvmpipe"
+          $proc = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--demo" -PassThru
+          Start-Sleep -Seconds 12
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height
+          $g = [Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
+          $bmp.Save("C:\shots-demo\desktop.png")
+          Write-Host "window still running: $(-not $proc.HasExited)"
+          if (-not $proc.HasExited) { $proc.Kill() }
+
+      - name: Collect evidence
+        if: always()
+        shell: pwsh
+        working-directory: src-repo
+        run: |
+          New-Item -ItemType Directory -Force .\evidence | Out-Null
+          Copy-Item C:\shots-real\* .\evidence\ -ErrorAction SilentlyContinue
+          Copy-Item C:\shots-demo\* .\evidence\ -ErrorAction SilentlyContinue
+          Copy-Item dump.txt,dump.err.txt,selftest.txt,selftest.err.txt .\evidence\ -ErrorAction SilentlyContinue
+          Get-ChildItem .\evidence | Format-Table Name,Length
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence
+          path: src-repo/evidence
+          retention-days: 2
+          if-no-files-found: warn
+
+      - name: Publish exe and screenshots as a release
+        if: always() && inputs.publish
+        shell: pwsh
+        working-directory: src-repo
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "drive-health-ci-${{ github.run_number }}"
+          gh release create $tag --repo ${{ github.repository }} --title "Verse Drive Health CI build $tag" --notes "Automated Windows build and test run for ${{ github.sha }}"
+          $files = @()
+          if (Test-Path target/release/VerseDriveHealth.exe) { $files += "target/release/VerseDriveHealth.exe" }
+          if (Test-Path evidence) { $files += (Get-ChildItem evidence -File | Where-Object { $_.Length -gt 0 } | ForEach-Object { $_.FullName }) }
+          foreach ($f in $files) {
+            gh release upload $tag $f --repo ${{ github.repository }} --clobber
+          }
+          gh release view $tag --repo ${{ github.repository }} --json assets --jq '.assets[] | "\(.name) \(.size)"'
