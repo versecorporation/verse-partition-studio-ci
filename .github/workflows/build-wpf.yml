@@ -91,7 +91,7 @@ jobs:
           $bmp.Save("$PWD\wpf-window.png")
           # The logical sizes a 125% and a 150% screen give a maximised window on
           # a 1366x768 panel, so the frames prove the layout at those scalings.
-          $code = 'using System;using System.Runtime.InteropServices;public class Win{[DllImport("user32.dll")]public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int hh,bool repaint);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int cmd);}'
+          $code = 'using System;using System.Runtime.InteropServices;public class Win{[DllImport("user32.dll")]public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int hh,bool repaint);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int cmd);[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool GetWindowRect(IntPtr h,out RECT r);public struct RECT{public int L,T,R,B;}}'
           Add-Type -TypeDefinition $code
           $proc.Refresh()
           $h = $proc.MainWindowHandle
@@ -100,11 +100,14 @@ jobs:
             foreach ($size in @(@(1093,614,"dpi-125"), @(911,512,"dpi-150"))) {
               [Win]::ShowWindow($h, 9) | Out-Null
               [Win]::MoveWindow($h, 0, 0, $size[0], $size[1], $true) | Out-Null
+              [Win]::SetForegroundWindow($h) | Out-Null
               Start-Sleep -Seconds 3
-              $b2 = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-              $bmp2 = New-Object Drawing.Bitmap $b2.Width, $b2.Height
+              $r = New-Object Win+RECT
+              [Win]::GetWindowRect($h, [ref]$r) | Out-Null
+              $w = $r.R - $r.L; $hh = $r.B - $r.T
+              $bmp2 = New-Object Drawing.Bitmap $w, $hh
               $g2 = [Drawing.Graphics]::FromImage($bmp2)
-              $g2.CopyFromScreen($b2.Location, [Drawing.Point]::Empty, $b2.Size)
+              $g2.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object Drawing.Size $w, $hh))
               $bmp2.Save("$PWD\wpf-$($size[2]).png")
               Write-Host "wrote wpf-$($size[2]).png at $($size[0])x$($size[1])"
             }
