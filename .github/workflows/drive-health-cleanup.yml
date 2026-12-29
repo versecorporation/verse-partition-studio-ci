@@ -1,0 +1,24 @@
+name: drive-health-cleanup
+
+# Deletes a CI release created by drive-health.yml, so the build output does not
+# sit in a public repository after it has been downloaded.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to delete
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
