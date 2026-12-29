@@ -32,6 +32,18 @@ jobs:
           dotnet --info
           Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -ErrorAction SilentlyContinue | Select-Object -Last 3
 
+      - name: Attach a scratch virtual disk for the write tests
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          @"
+          create vdisk file=C:\vps-scratch.vhdx maximum=2048 type=expandable
+          select vdisk file=C:\vps-scratch.vhdx
+          attach vdisk
+          "@ | diskpart
+          Get-Disk | Format-Table -AutoSize
+
       - name: Build the WinUI 3 app, self contained
         shell: pwsh
         working-directory: src-repo
