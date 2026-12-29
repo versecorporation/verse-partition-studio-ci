@@ -73,11 +73,13 @@ jobs:
           foreach ($d in @("Microsoft.WindowsAppRuntime.dll","Microsoft.WindowsAppRuntime.Bootstrap.dll","Microsoft.ui.xaml.dll","vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","resources.pri","Microsoft.UI.pri")) {
             "{0,-45} {1}" -f $d, (Test-Path (Join-Path out $d))
           }
-          Write-Host "--- running the exe directly:"
+          Write-Host "--- starting the exe:"
           $exe = Join-Path $PWD "out\VersePartitionStudio.exe"
-          & $exe 2>&1 | Tee-Object -FilePath app.out.txt
-          Write-Host "exit code: $LASTEXITCODE"
-          Start-Sleep -Seconds 3
+          $proc = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput app.out.txt -RedirectStandardError app.err.txt
+          Start-Sleep -Seconds 14
+          Write-Host "has exited: $($proc.HasExited) exit code: $(if ($proc.HasExited) { $proc.ExitCode } else { 'still running' })"
+          Get-Content app.out.txt -ErrorAction SilentlyContinue
+          Get-Content app.err.txt -ErrorAction SilentlyContinue
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
           $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -85,6 +87,7 @@ jobs:
           $g = [Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD\wpf-window.png")
+          if (-not $proc.HasExited) { $proc.Kill() }
           Write-Host "--- application event log, last 5 minutes:"
           Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue |
             Select-Object -First 12 TimeCreated, ProviderName, Id, LevelDisplayName, Message |
