@@ -91,7 +91,7 @@ jobs:
           $bmp.Save("$PWD\wpf-window.png")
           # The logical sizes a 125% and a 150% screen give a maximised window on
           # a 1366x768 panel, so the frames prove the layout at those scalings.
-          $code = "using System;using System.Runtime.InteropServices;public class Win{[DllImport(\"user32.dll\")]public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int hh,bool repaint);[DllImport(\"user32.dll\")]public static extern bool ShowWindow(IntPtr h,int cmd);}"
+          $code = 'using System;using System.Runtime.InteropServices;public class Win{[DllImport("user32.dll")]public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int hh,bool repaint);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int cmd);}'
           Add-Type -TypeDefinition $code
           $proc.Refresh()
           $h = $proc.MainWindowHandle
