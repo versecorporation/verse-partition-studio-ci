@@ -44,6 +44,13 @@ jobs:
         working-directory: src-repo
         run: cargo build --release --bin VerseDriveHealth
 
+      - name: Report the exe size
+        shell: pwsh
+        working-directory: src-repo
+        run: |
+          $exe = Get-Item .\target\release\VerseDriveHealth.exe
+          Write-Host ("VerseDriveHealth.exe  {0:N0} bytes  ({1:N2} MB)" -f $exe.Length, ($exe.Length / 1MB))
+
       - name: Attach a scratch virtual disk
         shell: pwsh
         continue-on-error: true
@@ -100,18 +107,31 @@ jobs:
           Get-Content C:\shots-real\shots.err.txt -ErrorAction SilentlyContinue
           Get-ChildItem C:\shots-real | Format-Table Name,Length
 
-      - name: Screenshots of the healthy and warning states (sample data)
+      - name: Screenshots in the Windows dark theme
         shell: pwsh
         continue-on-error: true
         working-directory: src-repo
         run: |
-          New-Item -ItemType Directory -Force C:\shots-demo | Out-Null
+          New-Item -ItemType Directory -Force C:\shots-dark | Out-Null
           $env:GALLIUM_DRIVER = "llvmpipe"
-          $p = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--screenshot","C:\shots-demo","--demo" -PassThru -Wait -RedirectStandardOutput C:\shots-demo\shots.txt -RedirectStandardError C:\shots-demo\shots.err.txt
+          $p = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--screenshot","C:\shots-dark","--demo","--theme","dark" -PassThru -Wait -RedirectStandardOutput C:\shots-dark\shots.txt -RedirectStandardError C:\shots-dark\shots.err.txt
           Write-Host "exit code: $($p.ExitCode)"
-          Get-Content C:\shots-demo\shots.txt -ErrorAction SilentlyContinue
-          Get-Content C:\shots-demo\shots.err.txt -ErrorAction SilentlyContinue
-          Get-ChildItem C:\shots-demo | Format-Table Name,Length
+          Get-Content C:\shots-dark\shots.txt -ErrorAction SilentlyContinue
+          Get-Content C:\shots-dark\shots.err.txt -ErrorAction SilentlyContinue
+          Get-ChildItem C:\shots-dark | Format-Table Name,Length
+
+      - name: Screenshots in the Windows light theme
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          New-Item -ItemType Directory -Force C:\shots-light | Out-Null
+          $env:GALLIUM_DRIVER = "llvmpipe"
+          $p = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--screenshot","C:\shots-light","--demo","--theme","light" -PassThru -Wait -RedirectStandardOutput C:\shots-light\shots.txt -RedirectStandardError C:\shots-light\shots.err.txt
+          Write-Host "exit code: $($p.ExitCode)"
+          Get-Content C:\shots-light\shots.txt -ErrorAction SilentlyContinue
+          Get-Content C:\shots-light\shots.err.txt -ErrorAction SilentlyContinue
+          Get-ChildItem C:\shots-light | Format-Table Name,Length
 
       - name: Desktop screenshot of the running window
         shell: pwsh
@@ -119,7 +139,7 @@ jobs:
         working-directory: src-repo
         run: |
           $env:GALLIUM_DRIVER = "llvmpipe"
-          $proc = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--demo" -PassThru
+          $proc = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--demo","--theme","dark" -PassThru
           Start-Sleep -Seconds 12
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
@@ -127,7 +147,7 @@ jobs:
           $bmp = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height
           $g = [Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
-          $bmp.Save("C:\shots-demo\desktop.png")
+          $bmp.Save("C:\shots-dark\desktop.png")
           Write-Host "window still running: $(-not $proc.HasExited)"
           if (-not $proc.HasExited) { $proc.Kill() }
 
@@ -137,8 +157,14 @@ jobs:
         working-directory: src-repo
         run: |
           New-Item -ItemType Directory -Force .\evidence | Out-Null
-          Copy-Item C:\shots-real\* .\evidence\ -ErrorAction SilentlyContinue
-          Copy-Item C:\shots-demo\* .\evidence\ -ErrorAction SilentlyContinue
+          foreach ($theme in @("dark","light","real")) {
+            $dir = "C:\shots-$theme"
+            if (Test-Path $dir) {
+              Get-ChildItem $dir -File | Where-Object { $_.Length -gt 0 } | ForEach-Object {
+                Copy-Item $_.FullName (Join-Path ".\evidence" ("$theme-" + $_.Name))
+              }
+            }
+          }
           Copy-Item dump.txt,dump.err.txt,selftest.txt,selftest.err.txt .\evidence\ -ErrorAction SilentlyContinue
           Get-ChildItem .\evidence | Format-Table Name,Length
 
