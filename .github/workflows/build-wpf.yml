@@ -1,0 +1,112 @@
+name: build-wpf
+
+# Build harness for the WinUI 3 build of Verse Partition Studio. The source stays
+# in the private repository; only the workflow lives here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to build
+        required: false
+        default: wpf
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: versecorporation/verse-partition-studio
+          token: ${{ secrets.SOURCE_TOKEN }}
+          ref: ${{ inputs.ref || 'wpf' }}
+          path: src-repo
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Toolchain
+        shell: pwsh
+        run: |
+          dotnet --info
+          Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -ErrorAction SilentlyContinue | Select-Object -Last 3
+
+      - name: Attach a scratch virtual disk for the write tests
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          @"
+          create vdisk file=C:\vps-scratch.vhdx maximum=2048 type=expandable
+          select vdisk file=C:\vps-scratch.vhdx
+          attach vdisk
+          "@ | diskpart
+          Get-Disk | Format-Table -AutoSize
+
+      - name: Build the WPF app, self contained
+        shell: pwsh
+        working-directory: src-repo
+        run: |
+          dotnet publish wpf\VersePartitionStudio.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -o out 2>&1 | Tee-Object -FilePath build.log
+          Write-Host "exit: $LASTEXITCODE"
+          if (Test-Path out) { Get-ChildItem out | Select-Object Name,Length | Format-Table -AutoSize }
+
+      - name: The exercise run, through the app's own code path
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          if (-not (Test-Path out\VersePartitionStudio.exe)) { Write-Host "no exe"; exit 0 }
+          $p = Start-Process -FilePath "out\VersePartitionStudio.exe" -ArgumentList "--exercise" -PassThru -Wait -RedirectStandardOutput exercise.txt -RedirectStandardError exercise.err.txt
+          Write-Host "exercise exit: $($p.ExitCode)"
+          Get-Content exercise.txt -ErrorAction SilentlyContinue
+          Get-Content exercise.err.txt -ErrorAction SilentlyContinue
+
+      - name: Run it and take a picture
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          if (-not (Test-Path out\VersePartitionStudio.exe)) { Write-Host "no exe"; exit 0 }
+          Write-Host "--- runtime files present next to the exe:"
+          foreach ($d in @("Microsoft.WindowsAppRuntime.dll","Microsoft.WindowsAppRuntime.Bootstrap.dll","Microsoft.ui.xaml.dll","vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","resources.pri","Microsoft.UI.pri")) {
+            "{0,-45} {1}" -f $d, (Test-Path (Join-Path out $d))
+          }
+          Write-Host "--- running the exe directly:"
+          $exe = Join-Path $PWD "out\VersePartitionStudio.exe"
+          & $exe 2>&1 | Tee-Object -FilePath app.out.txt
+          Write-Host "exit code: $LASTEXITCODE"
+          Start-Sleep -Seconds 3
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+          $g = [Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\wpf-window.png")
+          Write-Host "--- application event log, last 5 minutes:"
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue |
+            Select-Object -First 12 TimeCreated, ProviderName, Id, LevelDisplayName, Message |
+            Format-List | Out-String -Width 200
+          $log = Join-Path $env:APPDATA "Verse Partition Studio\log.txt"
+          if (Test-Path $log) { Copy-Item $log .\app-log.txt -Force; Write-Host "--- app log:"; Get-Content .\app-log.txt } else { Write-Host "no app log written" }
+
+      - name: Collect and publish
+        if: always()
+        shell: pwsh
+        working-directory: src-repo
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: |
+          # The binaries go to the public harness repo as one self contained folder
+          # in a zip; the source stays private.
+          if (Test-Path out) { Compress-Archive -Path out\* -DestinationPath VersePartitionStudio-wpf.zip -Force }
+          $tag = "wpf-${{ github.run_number }}"
+          gh release create $tag --repo versecorporation/verse-partition-studio-ci --title "Verse Partition Studio (WPF) build $tag" --notes "Self contained x64 build. Unzip the whole folder and run VersePartitionStudio.exe." 2>$null
+          $files = @()
+          foreach ($f in @("build.log","wpf-window.png","VersePartitionStudio-wpf.zip","exercise.txt","exercise.err.txt","app.out.txt","app-log.txt")) {
+            if (Test-Path $f) { $files += $f }
+          }
+          foreach ($f in $files) { gh release upload $tag $f --repo versecorporation/verse-partition-studio-ci --clobber }
+          gh release view $tag --repo versecorporation/verse-partition-studio-ci --json url,assets --jq '.url, (.assets[] | "\(.name) \(.size)")'
