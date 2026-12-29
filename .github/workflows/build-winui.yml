@@ -74,14 +74,15 @@ jobs:
         working-directory: src-repo
         run: |
           if (-not (Test-Path out\VersePartitionStudio.exe)) { Write-Host "no exe"; exit 0 }
-          $p = Start-Process -FilePath "out\VersePartitionStudio.exe" -PassThru -RedirectStandardOutput app.out.txt -RedirectStandardError app.err.txt
-          Start-Sleep -Seconds 14
-          Write-Host "exit code: $($p.ExitCode) has-exited: $($p.HasExited)"
-          Get-Content app.out.txt -ErrorAction SilentlyContinue
-          Get-Content app.err.txt -ErrorAction SilentlyContinue
-          # The app writes its own log; that is where a startup failure lands.
-          $log = Join-Path $env:APPDATA "Verse Partition Studio\log.txt"
-          if (Test-Path $log) { Copy-Item $log .\app-log.txt -Force; Get-Content .\app-log.txt } else { Write-Host "no app log written" }
+          Write-Host "--- runtime files present next to the exe:"
+          foreach ($d in @("Microsoft.WindowsAppRuntime.dll","Microsoft.WindowsAppRuntime.Bootstrap.dll","Microsoft.ui.xaml.dll","vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","resources.pri","Microsoft.UI.pri")) {
+            "{0,-45} {1}" -f $d, (Test-Path (Join-Path out $d))
+          }
+          Write-Host "--- running the exe directly:"
+          $exe = Join-Path $PWD "out\VersePartitionStudio.exe"
+          & $exe 2>&1 | Tee-Object -FilePath app.out.txt
+          Write-Host "exit code: $LASTEXITCODE"
+          Start-Sleep -Seconds 3
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
           $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -89,8 +90,12 @@ jobs:
           $g = [Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD\winui-window.png")
-          Write-Host "still running: $(-not $p.HasExited)"
-          if (-not $p.HasExited) { $p.Kill() }
+          Write-Host "--- application event log, last 5 minutes:"
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue |
+            Select-Object -First 12 TimeCreated, ProviderName, Id, LevelDisplayName, Message |
+            Format-List | Out-String -Width 200
+          $log = Join-Path $env:APPDATA "Verse Partition Studio\log.txt"
+          if (Test-Path $log) { Copy-Item $log .\app-log.txt -Force; Write-Host "--- app log:"; Get-Content .\app-log.txt } else { Write-Host "no app log written" }
 
       - name: Collect and publish
         if: always()
@@ -105,7 +110,7 @@ jobs:
           $tag = "winui-${{ github.run_number }}"
           gh release create $tag --repo versecorporation/verse-partition-studio-ci --title "Verse Partition Studio (WinUI) build $tag" --notes "Self contained x64 build. Unzip the whole folder and run VersePartitionStudio.exe." 2>$null
           $files = @()
-          foreach ($f in @("build.log","winui-window.png","VersePartitionStudio-winui.zip","exercise.txt","exercise.err.txt","app.out.txt","app.err.txt","app-log.txt")) {
+          foreach ($f in @("build.log","winui-window.png","VersePartitionStudio-winui.zip","exercise.txt","exercise.err.txt","app.out.txt","app-log.txt")) {
             if (Test-Path $f) { $files += $f }
           }
           foreach ($f in $files) { gh release upload $tag $f --repo versecorporation/verse-partition-studio-ci --clobber }
