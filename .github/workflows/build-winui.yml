@@ -65,12 +65,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
         run: |
+          # The binaries go to the public harness repo as one self contained folder
+          # in a zip; the source stays private.
           if (Test-Path out) { Compress-Archive -Path out\* -DestinationPath VersePartitionStudio-winui.zip -Force }
           $tag = "winui-${{ github.run_number }}"
-          gh release create $tag --repo versecorporation/verse-partition-studio --title "WinUI build $tag" --notes "WinUI 3 self contained build"
+          gh release create $tag --repo versecorporation/verse-partition-studio-ci --title "Verse Partition Studio (WinUI) build $tag" --notes "Self contained x64 build. Unzip the whole folder and run VersePartitionStudio.exe." 2>$null
           $files = @()
-          foreach ($f in @("build.log","winui-window.png","VersePartitionStudio-winui.zip","out\VersePartitionStudio.exe")) {
+          foreach ($f in @("build.log","winui-window.png","VersePartitionStudio-winui.zip")) {
             if (Test-Path $f) { $files += $f }
           }
-          foreach ($f in $files) { gh release upload $tag $f --repo versecorporation/verse-partition-studio --clobber }
-          gh release view $tag --repo versecorporation/verse-partition-studio --json assets --jq '.assets[] | "\(.name) \(.size)"'
+          foreach ($f in $files) { gh release upload $tag $f --repo versecorporation/verse-partition-studio-ci --clobber }
+          gh release view $tag --repo versecorporation/verse-partition-studio-ci --json url,assets --jq '.url, (.assets[] | "\(.name) \(.size)")'
