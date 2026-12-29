@@ -1,0 +1,97 @@
+name: drive-health-winui
+
+# Public build harness for the WinUI 3 build of Verse Drive Health.
+# The source lives in the private repository versecorporation/verse-drive-health
+# under winui/ and is checked out here with a token. The self-contained x64
+# folder is published as a zip so it can be downloaded and run without
+# installing anything, together with the screenshots of the running app.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the zip and screenshots as a release
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: versecorporation/verse-drive-health
+          token: ${{ secrets.SOURCE_TOKEN }}
+          ref: main
+          path: src-repo
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish the self-contained app
+        shell: pwsh
+        working-directory: src-repo/winui
+        run: |
+          dotnet publish VerseDriveHealth.csproj -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true -p:Platform=x64 -p:PublishReadyToRun=false -o C:\out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem C:\out | Measure-Object -Property Length -Sum | ForEach-Object { Write-Host "publish bytes: $($_.Sum)" }
+          if (Test-Path C:\out\VerseDriveHealth.exe) { Write-Host "exe: $((Get-Item C:\out\VerseDriveHealth.exe).Length) bytes" }
+
+      - name: Screenshots of the running window
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          New-Item -ItemType Directory -Force C:\shots | Out-Null
+          foreach ($theme in @("dark","light")) {
+            $out = "C:\shots\$theme.out.txt"
+            $err = "C:\shots\$theme.err.txt"
+            $p = Start-Process -FilePath "C:\out\VerseDriveHealth.exe" -ArgumentList "--screenshot","C:\shots","--demo","--theme",$theme -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            if (-not $p.WaitForExit(90000)) { Write-Host "::warning::$theme did not exit"; $p.Kill() }
+            Write-Host "== $theme exit $($p.ExitCode)"
+            if (Test-Path $out) { Get-Content $out | ForEach-Object { Write-Host $_ } }
+            if (Test-Path $err) { Get-Content $err | ForEach-Object { Write-Host "stderr: $_" } }
+          }
+          foreach ($b in Get-ChildItem C:\shots\*.bmp -ErrorAction SilentlyContinue) {
+            $img = [Drawing.Image]::FromFile($b.FullName)
+            $png = [IO.Path]::ChangeExtension($b.FullName, ".png")
+            $img.Save($png, [Drawing.Imaging.ImageFormat]::Png)
+            $img.Dispose()
+            Remove-Item $b.FullName
+          }
+          Get-ChildItem C:\shots | Format-Table Name,Length
+
+      - name: Pack the self-contained folder
+        shell: pwsh
+        run: |
+          Compress-Archive -Path C:\out\* -DestinationPath C:\VerseDriveHealth-win-x64.zip -Force
+          Write-Host "zip: $((Get-Item C:\VerseDriveHealth-win-x64.zip).Length) bytes"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: winui-evidence
+          path: |
+            C:\shots
+            C:\VerseDriveHealth-win-x64.zip
+          retention-days: 3
+          if-no-files-found: warn
+
+      - name: Publish the zip and screenshots as a release
+        if: ${{ always() && inputs.publish }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "drive-health-winui-${{ github.run_number }}"
+          gh release create $tag --repo ${{ github.repository }} --title "Verse Drive Health WinUI build $tag" --notes "Self-contained x64 build, unzip and run VerseDriveHealth.exe. Automated build of ${{ github.sha }}."
+          $files = @()
+          if (Test-Path C:\VerseDriveHealth-win-x64.zip) { $files += "C:\VerseDriveHealth-win-x64.zip" }
+          if (Test-Path C:\shots) { $files += (Get-ChildItem C:\shots -File | Where-Object { $_.Length -gt 0 } | ForEach-Object { $_.FullName }) }
+          foreach ($f in $files) { gh release upload $tag $f --repo ${{ github.repository }} --clobber }
+          gh release view $tag --repo ${{ github.repository }} --json assets --jq '.assets[] | "\(.name) \(.size)"'
