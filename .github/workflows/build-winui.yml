@@ -1,0 +1,76 @@
+name: build-winui
+
+# Build harness for the WinUI 3 build of Verse Partition Studio. The source stays
+# in the private repository; only the workflow lives here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to build
+        required: false
+        default: winui3
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: versecorporation/verse-partition-studio
+          token: ${{ secrets.SOURCE_TOKEN }}
+          ref: ${{ inputs.ref || 'winui3' }}
+          path: src-repo
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Toolchain
+        shell: pwsh
+        run: |
+          dotnet --info
+          Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -ErrorAction SilentlyContinue | Select-Object -Last 3
+
+      - name: Build the WinUI 3 app, self contained
+        shell: pwsh
+        working-directory: src-repo
+        run: |
+          dotnet publish winui\VersePartitionStudio.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -o out 2>&1 | Tee-Object -FilePath build.log
+          Write-Host "exit: $LASTEXITCODE"
+          if (Test-Path out) { Get-ChildItem out | Select-Object Name,Length | Format-Table -AutoSize }
+
+      - name: Run it and take a picture
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-repo
+        run: |
+          if (-not (Test-Path out\VersePartitionStudio.exe)) { Write-Host "no exe"; exit 0 }
+          $p = Start-Process -FilePath "out\VersePartitionStudio.exe" -PassThru
+          Start-Sleep -Seconds 12
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+          $g = [Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\winui-window.png")
+          Write-Host "still running: $(-not $p.HasExited)"
+          if (-not $p.HasExited) { $p.Kill() }
+
+      - name: Collect and publish
+        if: always()
+        shell: pwsh
+        working-directory: src-repo
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: |
+          if (Test-Path out) { Compress-Archive -Path out\* -DestinationPath VersePartitionStudio-winui.zip -Force }
+          $tag = "winui-${{ github.run_number }}"
+          gh release create $tag --repo versecorporation/verse-partition-studio --title "WinUI build $tag" --notes "WinUI 3 self contained build"
+          $files = @()
+          foreach ($f in @("build.log","winui-window.png","VersePartitionStudio-winui.zip","out\VersePartitionStudio.exe")) {
+            if (Test-Path $f) { $files += $f }
+          }
+          foreach ($f in $files) { gh release upload $tag $f --repo versecorporation/verse-partition-studio --clobber }
+          gh release view $tag --repo versecorporation/verse-partition-studio --json assets --jq '.assets[] | "\(.name) \(.size)"'
