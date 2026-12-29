@@ -97,6 +97,18 @@ jobs:
           }
           Get-ChildItem C:\shots | Format-Table Name,Length
 
+      - name: The settings file the app wrote
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $p = Join-Path $env:APPDATA "Verse Partition Studio\settings.ini"
+          Write-Host "settings path: $p"
+          if (Test-Path $p) {
+            Get-Content $p | Tee-Object -FilePath C:\shots\settings.ini
+          } else {
+            Write-Host "no settings file was written"
+          }
+
       - name: Desktop screenshot of the running window
         shell: pwsh
         continue-on-error: true
