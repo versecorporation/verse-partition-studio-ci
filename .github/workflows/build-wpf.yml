@@ -1,9 +1,11 @@
 name: build-wpf
 
-# Build harness for the WinUI 3 build of Verse Partition Studio. The source stays
+# Build harness for the WPF build of Verse Partition Studio. The source stays
 # in the private repository; only the workflow lives here.
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       ref:
