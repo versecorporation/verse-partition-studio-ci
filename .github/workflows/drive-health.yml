@@ -94,62 +94,48 @@ jobs:
           Copy-Item C:\mesa\x64\*.dll C:\gl\ -ErrorAction SilentlyContinue
           Copy-Item .\target\release\VerseDriveHealth.exe C:\gl\
 
-      - name: Screenshots of the real drives on this machine
+      - name: Screenshots of the running window
         shell: pwsh
         continue-on-error: true
         working-directory: src-repo
         run: |
-          New-Item -ItemType Directory -Force C:\shots-real | Out-Null
-          $env:GALLIUM_DRIVER = "llvmpipe"
-          $p = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--screenshot","C:\shots-real" -PassThru -Wait -RedirectStandardOutput C:\shots-real\shots.txt -RedirectStandardError C:\shots-real\shots.err.txt
-          Write-Host "exit code: $($p.ExitCode)"
-          Get-Content C:\shots-real\shots.txt -ErrorAction SilentlyContinue
-          Get-Content C:\shots-real\shots.err.txt -ErrorAction SilentlyContinue
-          Get-ChildItem C:\shots-real | Format-Table Name,Length
-
-      - name: Screenshots in the Windows dark theme
-        shell: pwsh
-        continue-on-error: true
-        working-directory: src-repo
-        run: |
-          New-Item -ItemType Directory -Force C:\shots-dark | Out-Null
-          $env:GALLIUM_DRIVER = "llvmpipe"
-          $p = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--screenshot","C:\shots-dark","--demo","--theme","dark" -PassThru -Wait -RedirectStandardOutput C:\shots-dark\shots.txt -RedirectStandardError C:\shots-dark\shots.err.txt
-          Write-Host "exit code: $($p.ExitCode)"
-          Get-Content C:\shots-dark\shots.txt -ErrorAction SilentlyContinue
-          Get-Content C:\shots-dark\shots.err.txt -ErrorAction SilentlyContinue
-          Get-ChildItem C:\shots-dark | Format-Table Name,Length
-
-      - name: Screenshots in the Windows light theme
-        shell: pwsh
-        continue-on-error: true
-        working-directory: src-repo
-        run: |
-          New-Item -ItemType Directory -Force C:\shots-light | Out-Null
-          $env:GALLIUM_DRIVER = "llvmpipe"
-          $p = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--screenshot","C:\shots-light","--demo","--theme","light" -PassThru -Wait -RedirectStandardOutput C:\shots-light\shots.txt -RedirectStandardError C:\shots-light\shots.err.txt
-          Write-Host "exit code: $($p.ExitCode)"
-          Get-Content C:\shots-light\shots.txt -ErrorAction SilentlyContinue
-          Get-Content C:\shots-light\shots.err.txt -ErrorAction SilentlyContinue
-          Get-ChildItem C:\shots-light | Format-Table Name,Length
-
-      - name: Desktop screenshot of the running window
-        shell: pwsh
-        continue-on-error: true
-        working-directory: src-repo
-        run: |
-          $env:GALLIUM_DRIVER = "llvmpipe"
-          $proc = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--demo","--theme","dark" -PassThru
-          Start-Sleep -Seconds 12
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
-          $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height
-          $g = [Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
-          $bmp.Save("C:\shots-dark\desktop.png")
-          Write-Host "window still running: $(-not $proc.HasExited)"
-          if (-not $proc.HasExited) { $proc.Kill() }
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class WinApi {
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            public struct RECT { public int Left, Top, Right, Bottom; }
+          }
+          "@
+          $env:GALLIUM_DRIVER = "llvmpipe"
+          New-Item -ItemType Directory -Force C:\shots | Out-Null
+          foreach ($theme in @("dark","light")) {
+            foreach ($sel in @(0,1)) {
+              $name = "$theme-drive$sel"
+              $p = Start-Process -FilePath "C:\gl\VerseDriveHealth.exe" -ArgumentList "--screenshot","C:\shots","--demo","--theme",$theme,"--select","$sel" -PassThru
+              Start-Sleep -Seconds 6
+              $h = [WinApi]::FindWindow($null, "Verse Drive Health")
+              if ($h -eq [IntPtr]::Zero) { Write-Host "::warning::no window for $name"; $p.Kill(); continue }
+              [WinApi]::SetForegroundWindow($h) | Out-Null
+              Start-Sleep -Milliseconds 800
+              $r = New-Object WinApi+RECT
+              [WinApi]::GetWindowRect($h, [ref]$r) | Out-Null
+              $w = $r.Right - $r.Left
+              $ht = $r.Bottom - $r.Top
+              Write-Host "$name window $($r.Left),$($r.Top) ${w}x${ht}"
+              $bmp = New-Object Drawing.Bitmap $w, $ht
+              $g = [Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object Drawing.Size $w, $ht))
+              $bmp.Save("C:\shots\$name.png")
+              if (-not $p.HasExited) { $p.Kill() }
+              Start-Sleep -Milliseconds 500
+            }
+          }
+          Get-ChildItem C:\shots | Format-Table Name,Length
 
       - name: Collect evidence
         if: always()
@@ -157,14 +143,7 @@ jobs:
         working-directory: src-repo
         run: |
           New-Item -ItemType Directory -Force .\evidence | Out-Null
-          foreach ($theme in @("dark","light","real")) {
-            $dir = "C:\shots-$theme"
-            if (Test-Path $dir) {
-              Get-ChildItem $dir -File | Where-Object { $_.Length -gt 0 } | ForEach-Object {
-                Copy-Item $_.FullName (Join-Path ".\evidence" ("$theme-" + $_.Name))
-              }
-            }
-          }
+          Copy-Item C:\shots\* .\evidence\ -ErrorAction SilentlyContinue
           Copy-Item dump.txt,dump.err.txt,selftest.txt,selftest.err.txt .\evidence\ -ErrorAction SilentlyContinue
           Get-ChildItem .\evidence | Format-Table Name,Length
 
