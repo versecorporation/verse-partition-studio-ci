@@ -33,11 +33,18 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
+      # MSBuild from Visual Studio, not the dotnet CLI: the Windows App SDK's
+      # PRI generation needs the Appx packaging tasks that only ship with VS.
+      - uses: microsoft/setup-msbuild@v2
+
       - name: Publish the self-contained app
         shell: pwsh
         working-directory: src-repo/winui
         run: |
-          dotnet publish VerseDriveHealth.csproj -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true -p:Platform=x64 -p:PublishReadyToRun=false -o C:\out
+          msbuild VerseDriveHealth.csproj -restore -m -verbosity:minimal `
+            -p:Configuration=Release -p:Platform=x64 -p:RuntimeIdentifier=win-x64 `
+            -p:SelfContained=true -p:WindowsAppSDKSelfContained=true `
+            -p:PublishReadyToRun=false -p:PublishDir=C:\out\ -t:Publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem C:\out | Measure-Object -Property Length -Sum | ForEach-Object { Write-Host "publish bytes: $($_.Sum)" }
           if (Test-Path C:\out\VerseDriveHealth.exe) { Write-Host "exe: $((Get-Item C:\out\VerseDriveHealth.exe).Length) bytes" }
