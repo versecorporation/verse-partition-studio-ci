@@ -87,6 +87,32 @@ jobs:
           $g = [Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD\wpf-window.png")
+          # The logical sizes a 125% and a 150% screen give a maximised window on
+          # a 1366x768 panel, so the frames prove the layout at those scalings.
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Win {
+            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool repaint);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+          }
+"@
+          $proc.Refresh()
+          $h = $proc.MainWindowHandle
+          Write-Host "window handle: $h"
+          if ($h -ne [IntPtr]::Zero) {
+            foreach ($size in @(@(1093,614,"dpi-125"), @(911,512,"dpi-150"))) {
+              [Win]::ShowWindow($h, 9) | Out-Null
+              [Win]::MoveWindow($h, 0, 0, $size[0], $size[1], $true) | Out-Null
+              Start-Sleep -Seconds 3
+              $b2 = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp2 = New-Object Drawing.Bitmap $b2.Width, $b2.Height
+              $g2 = [Drawing.Graphics]::FromImage($bmp2)
+              $g2.CopyFromScreen($b2.Location, [Drawing.Point]::Empty, $b2.Size)
+              $bmp2.Save("$PWD\wpf-$($size[2]).png")
+              Write-Host "wrote wpf-$($size[2]).png at $($size[0])x$($size[1])"
+            }
+          }
           if (-not $proc.HasExited) { $proc.Kill() }
           Write-Host "--- application event log, last 5 minutes:"
           Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue |
@@ -108,7 +134,7 @@ jobs:
           $tag = "wpf-${{ github.run_number }}"
           gh release create $tag --repo versecorporation/verse-partition-studio-ci --title "Verse Partition Studio (WPF) build $tag" --notes "Self contained x64 build. Unzip the whole folder and run VersePartitionStudio.exe." 2>$null
           $files = @()
-          foreach ($f in @("build.log","wpf-window.png","VersePartitionStudio-wpf.zip","exercise.txt","exercise.err.txt","app.out.txt","app-log.txt")) {
+          foreach ($f in @("build.log","wpf-window.png","VersePartitionStudio-wpf.zip","exercise.txt","exercise.err.txt","app.out.txt","app-log.txt","wpf-dpi-125.png","wpf-dpi-150.png")) {
             if (Test-Path $f) { $files += $f }
           }
           foreach ($f in $files) { gh release upload $tag $f --repo versecorporation/verse-partition-studio-ci --clobber }
